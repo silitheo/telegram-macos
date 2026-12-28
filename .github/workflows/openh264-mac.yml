@@ -1,0 +1,29 @@
+name: OpenH264 on Xcode 27
+on:
+  push:
+    branches: [ci/openh264-xcode27-ee47d26]
+permissions:
+  contents: read
+jobs:
+  framework:
+    if: github.event.created && github.repository == 'silitheo/telegram-macos'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: core-xprojects/OpenH264
+      - name: Build the Release framework with a macOS 12 deployment target
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun xcodebuild build \
+            -project core-xprojects/OpenH264/OpenH264.xcodeproj \
+            -configuration Release BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            -scheme OpenH264 \
+            -derivedDataPath "$RUNNER_TEMP/OpenH264" \
+            -destination 'generic/platform=macOS' \
+            ARCHS=arm64 MACOSX_DEPLOYMENT_TARGET=12.0
+          xcrun vtool -show-build "$RUNNER_TEMP/OpenH264/Build/Products/Release/OpenH264.framework/OpenH264"
