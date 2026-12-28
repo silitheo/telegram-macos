@@ -29,6 +29,9 @@ private let anna = makeChatTestUser(id: PeerId(namespace: Namespaces.Peer.CloudU
 private let boris = makeChatTestUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(21)), firstName: "Boris")
 
 private let effect = AvailableMessageEffects.MessageEffect(id: 7, isPremium: false, emoticon: "", staticIcon: nil, effectSticker: .init(localTestFile(9, mime: "image/webp", attributes: [])), effectAnimation: nil)
+private let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5), replied = MessageId(peerId: anna.id, namespace: cloud, id: 6)
+private let sticker = localTestFile(9, mime: "image/webp", attributes: [.Sticker(displayText: "", packReference: nil, maskData: nil)])
+private let preview = ("https://example.org", TelegramMediaWebpage(webpageId: MediaId(namespace: Namespaces.Media.LocalWebpage, id: 1), content: .Pending(0, "https://example.org")))
 private let offer = ChatInterfaceState.ChannelSuggestPost(amount: .init(amount: .init(value: 10, nanos: 0), currency: .stars), date: 1_900_000_000, mode: .new)
 
 private func channel(_ id: Int64, _ info: TelegramChannelInfo, flags: TelegramChannelFlags = [], rights: TelegramChatAdminRightsFlags? = nil, linked: Int64? = nil, username: String? = nil, banned: TelegramChatBannedRightsFlags? = nil) -> TelegramChannel {
@@ -209,6 +212,21 @@ final class OpenChat {
         XCTAssertTrue(reach { self.savedText(in: peer) == text })
     }
 
+    func reply(to id: MessageId) {
+        chat.chatInteraction.update { $0.updatedInterfaceState { $0.withUpdatedReplyMessageId(.init(messageId: id, quote: nil, innerSubject: nil)) } }
+    }
+
+    func forward(_ id: MessageId) {
+        chat.chatInteraction.update { $0.updatedInterfaceState { $0.withUpdatedForwardMessageIds([id]) } }
+        XCTAssertTrue(reach { forwardPreview == [id] && chat.chatInteraction.selectedForwardIds == [id] })
+    }
+
+    func sendTyped() {
+        chat.chatInteraction.sendMessage(false, nil, nil)
+        XCTAssertTrue(reach { !sent.isEmpty && text.isEmpty })
+        settle()
+    }
+
     func shownMessage(_ id: Int32) throws -> Message {
         try XCTUnwrap(history.list.lazy.compactMap { ($0 as? ChatHistoryMessageRow)?.message }.first { $0.id.id == id })
     }
@@ -221,6 +239,9 @@ final class OpenChat {
 
     var text: String { state.interfaceState.inputState.inputText }
     var forwards: [MessageId] { state.interfaceState.forwardMessageIds }
+    var forwardPreview: [MessageId] { state.interfaceState.forwardMessages.map(\.id) }
+    var replyPreview: MessageId? { state.interfaceState.replyMessage?.id }
+    var replyDraft: MessageId? { state.interfaceState.replyMessageId?.messageId }
     var sent: [Message] { history.list.compactMap { ($0 as? ChatHistoryMessageRow)?.message }.filter { $0.id.namespace == Namespaces.Message.Local } }
 }
 
@@ -964,7 +985,6 @@ extension ChatHistoryMediaModeTests {
     }
 
     private func sendsWithoutTheText() throws -> [(ChatInteraction) -> Void] {
-        let sticker = localTestFile(9, mime: "image/webp", attributes: [.Sticker(displayText: "", packReference: nil, maskData: nil)])
         let command = ChatInputCommand(peer: EnginePeer(anna), command: .init(text: "settings", description: ""))
         return try contactAndFileSends().map(\.send) + [{ $0.sendAppFile(sticker, false, nil, false, nil, nil, nil) }, { $0.sendCommand(command) }]
     }
@@ -995,16 +1015,23 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testContactsAndFilesLeaveTheTypedTextAndTheForward() throws {
-        let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5), replied = MessageId(peerId: anna.id, namespace: cloud, id: 6)
-        for (keepsReply, send) in try contactAndFileSends() {
+        let sends = try contactAndFileSends()
+        // The second one is the recording, here with its reply hidden.
+        for (keepsReply, send) in sends + [(keepsReply: true, send: sends[1].send)] {
             for text in ["abc", ""] {
                 let chat = try openAnna(30), interaction = chat.chat.chatInteraction
                 chat.context.myPeer = makeChatTestUser(id: chat.context.peerId, firstName: "Me")
-                chat.type(text, forwarding: [forwarded], replyingTo: replied, in: anna)
+                chat.type(text, forwarding: [forwarded], replyingTo: keepsReply ? replied : nil, in: anna)
+                XCTAssertTrue(chat.reach { interaction.selectedForwardIds == [forwarded] })
+                if !keepsReply {
+                    chat.reply(to: replied)
+                    XCTAssertTrue(chat.reach { chat.replyPreview == replied && interaction.selectedForwardIds == [] })
+                }
                 interaction.update { $0.updatingHeader { $0.botMenu = .init(commands: [], revealed: true, menuButton: .commands) } }
                 send(interaction)
                 XCTAssertTrue(chat.reach { chat.sent.count == 1 })
                 chat.settle()
+                XCTAssertEqual(chat.sent.first?.replyAttribute?.messageId, keepsReply ? nil : replied)
                 XCTAssertEqual(chat.text, text)
                 XCTAssertEqual(chat.savedText(in: anna), text)
                 XCTAssertEqual(chat.forwards, [forwarded])
@@ -1014,6 +1041,8 @@ extension ChatHistoryMediaModeTests {
                 interaction.sendMessage(false, nil, nil)
                 XCTAssertTrue(chat.reach { chat.sent.count == (text.isEmpty ? 2 : 3) && chat.forwards.isEmpty })
                 XCTAssertEqual(chat.sent.filter { $0.text == "abc" }.count, text.isEmpty ? 0 : 1)
+                XCTAssertEqual(chat.sent.compactMap { $0.replyAttribute?.messageId }, keepsReply ? [] : [replied])
+                XCTAssertEqual(chat.replyDraft, keepsReply ? replied : nil)
                 XCTAssertEqual(chat.text, "")
             }
         }
@@ -1052,7 +1081,6 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testABotCommandLeavesTheTypedTextAndTheForward() throws {
-        let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5)
         for (typed, kept) in [("abc", "abc"), ("/st", ""), ("", "")] {
             let chat = try openAnna(30), interaction = chat.chat.chatInteraction
             chat.type(typed, forwarding: [forwarded], in: anna)
@@ -1093,7 +1121,6 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testAnInlineResultClearsItsQueryAndLeavesTheForwardUntilItsMessageIsGone() throws {
-        let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5)
         let chat = try openAnna(30), interaction = chat.chat.chatInteraction
         FastSettings.toggleChannelMessagesMuted(anna.id)
         addTeardownBlock { FastSettings.toggleChannelMessagesMuted(anna.id) }
@@ -1124,7 +1151,6 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testASendLeavesAnEditAndTheTextUnderIt() throws {
-        let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5)
         for (index, send) in try sendsWithoutTheText().enumerated() {
             let suggested = ChatInterfaceState.ChannelSuggestPost(amount: nil, date: nil, mode: .suggest(MessageId(peerId: anna.id, namespace: cloud, id: 30)))
             for (edit, post, stays) in [("new words", nil, true), ("/new", nil, true), ("", nil, index == 0), ("new words", suggested, index == 0), ("new words", offer, true), ("", offer, index == 0)] as [(String, ChatInterfaceState.ChannelSuggestPost?, Bool)] {
@@ -1155,7 +1181,7 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testATextFromOutsideBecomesTheDraftAndLeavesAnEdit() throws {
-        let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5), text = ChatTextInputState(inputText: "from outside")
+        let text = ChatTextInputState(inputText: "from outside")
         for (action, draft, forwards) in [
             (.forward(messageIds: [forwarded], text: nil, behavior: .automatic), "abc", [forwarded]),
             (.forward(messageIds: [forwarded], text: text, behavior: .automatic), "from outside", [forwarded]),
@@ -1172,7 +1198,7 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testAnythingSentRightAfterATextStillClearsTheText() throws {
-        let place = try XCTUnwrap(PlatformCoordinate(latitude: 1, longitude: 2)), forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5)
+        let place = try XCTUnwrap(PlatformCoordinate(latitude: 1, longitude: 2))
         let sends = try sendsWithoutTheText() + [{ $0.sendLocation(place, nil) }, { $0.sendInlineResult(cats.0, cats.1) }]
         for (index, send) in sends.enumerated() {
             let chat = try openAnna(30), interaction = chat.chat.chatInteraction
@@ -1236,6 +1262,14 @@ extension ChatHistoryMediaModeTests {
             XCTAssertTrue(chat.reach { chat.sent.count == 1 })
             XCTAssertEqual(chat.sent.first?.replyAttribute?.messageId, ids[1])
         }
+
+        let chat = try openAnna(30), interaction = chat.chat.chatInteraction
+        chat.type("", replyingTo: ids[0], in: anna)
+        interaction.sendMedias([file], ChatTextInputState(), false, nil, false, schedule, false, nil, false)
+        chat.reply(to: ids[1])
+        XCTAssertTrue(chat.reach { chat.everyMessage(in: anna, Namespaces.Message.ScheduledLocal).first?.replyAttribute?.messageId == ids[0] })
+        chat.settle()
+        XCTAssertEqual(chat.replyDraft, ids[1])
     }
 
     func testWhatIsTypedRightAfterASendStaysInTheField() throws {
@@ -1452,9 +1486,98 @@ extension ChatHistoryMediaModeTests {
         XCTAssertTrue(chat.reach { chat.state.selectionState?.selectedIds == [ids[0], ids[2]] })
     }
 
+    private func openForward(_ text: String = "review") throws -> OpenChat {
+        let chat = try openAnna(30)
+        chat.type(text, forwarding: [forwarded], in: anna)
+        XCTAssertTrue(chat.reach { chat.forwardPreview == [forwarded] })
+        return chat
+    }
+
+    func testReplyAboveForwardSendsOnlyTheReplyAndKeepsTheForward() throws {
+        for schedule in [nil, ChatInteraction.Schedule(date: Date(timeIntervalSinceNow: 3600))] {
+            let chat = try openForward()
+            chat.reply(to: replied)
+            XCTAssertTrue(chat.reach { chat.replyPreview == replied })
+            chat.chat.chatInteraction.sendMessage(true, schedule, nil)
+            let sent = { chat.everyMessage(in: anna, schedule == nil ? Namespaces.Message.Local : Namespaces.Message.ScheduledLocal) }
+            XCTAssertTrue(chat.reach { !sent().isEmpty && chat.text.isEmpty })
+            chat.settle()
+            XCTAssertEqual(sent().map(\.text), ["review"])
+            XCTAssertEqual(sent().compactMap { $0.replyAttribute?.messageId }, [replied])
+            XCTAssertNil(chat.replyDraft)
+            XCTAssertEqual(chat.forwards, [forwarded])
+        }
+    }
+
+    func testForwardAboveReplyLeavesTheReplyForLater() throws {
+        let chat = try openAnna(30)
+        chat.type("review", replyingTo: replied, in: anna)
+        XCTAssertTrue(chat.reach { chat.replyPreview == replied })
+        chat.forward(forwarded)
+        chat.chat.chatInteraction.sendMessage(false, nil, nil)
+        XCTAssertTrue(chat.reach { chat.sent.count == 2 && chat.forwards.isEmpty })
+        XCTAssertFalse(chat.sent.contains { $0.replyAttribute != nil })
+        XCTAssertEqual(chat.replyDraft, replied)
+    }
+
+    func testStickerReplyDoesNotSendTheForwardUnderIt() throws {
+        let chat = try openForward()
+        chat.reply(to: replied)
+        chat.chat.chatInteraction.sendAppFile(sticker, false, nil, false, nil, nil, nil)
+        XCTAssertTrue(chat.reach { !chat.sent.isEmpty && chat.replyDraft == nil })
+        chat.settle()
+        XCTAssertEqual(chat.sent.count, 1)
+        XCTAssertEqual(chat.text, "review")
+        XCTAssertEqual(chat.forwards, [forwarded])
+    }
+
+    func testReplyAboveForwardSurvivesReopeningTheDraft() throws {
+        let chat = try openForward()
+        chat.reply(to: replied)
+        XCTAssertTrue(chat.reach { chat.replyPreview == replied })
+        chat.close()
+        chat.open(anna)
+        XCTAssertTrue(chat.reach { chat.forwardPreview == [forwarded] && chat.replyPreview == replied })
+        chat.sendTyped()
+        XCTAssertEqual(chat.sent.map(\.text), ["review"])
+        XCTAssertEqual(chat.sent.first?.replyAttribute?.messageId, replied)
+        XCTAssertEqual(chat.forwards, [forwarded])
+    }
+
+    func testPreviewAndSuggestedPostLeaveTheForwardUnderThem() throws {
+        for suggested in [true, false] {
+            let chat = try openForward(preview.0)
+            chat.chat.chatInteraction.update { state in
+                suggested ? state.updatedInterfaceState { $0.withUpdatedSuggestPost(offer) } : state.updatedUrlPreview(preview)
+            }
+            chat.sendTyped()
+            XCTAssertEqual(chat.everyMessage(in: anna, Namespaces.Message.Local).map(\.text), [preview.0], "suggested: \(suggested)")
+            XCTAssertEqual(chat.forwards, [forwarded])
+        }
+    }
+
+    func testReplyWithALinkPreviewStillRepliesWithoutAForward() throws {
+        let chat = try openAnna(30)
+        chat.type(preview.0, replyingTo: replied, in: anna)
+        XCTAssertTrue(chat.reach { chat.replyPreview == replied })
+        chat.chat.chatInteraction.update { $0.updatedUrlPreview(preview) }
+        chat.sendTyped()
+        XCTAssertEqual(chat.everyMessage(in: anna, Namespaces.Message.Local).compactMap { $0.replyAttribute?.messageId }, [replied])
+        XCTAssertNil(chat.replyDraft)
+    }
+
+    func testReplacingAForwardDoesNotSendTheNewIdsUnderTheOldPreview() throws {
+        let chat = try openForward()
+        let oldPreview = chat.state.interfaceState.forwardMessages
+        chat.forward(replied)
+        // Recreate a late preview without racing the local message lookup.
+        chat.chat.chatInteraction.update { $0.updatedInterfaceState { $0.withUpdatedForwardMessages(oldPreview) } }
+        chat.sendTyped()
+        XCTAssertEqual(chat.sent.map(\.text), ["review"])
+        XCTAssertEqual(chat.forwards, [replied])
+    }
+
     func testAStickerSendsTheTextAndTheForwardOnlyWhenItGoesNow() throws {
-        let forwarded = MessageId(peerId: anna.id, namespace: cloud, id: 5)
-        let sticker = localTestFile(9, mime: "image/webp", attributes: [.Sticker(displayText: "", packReference: nil, maskData: nil)])
         let chat = try openAnna(30), interaction = chat.chat.chatInteraction
         chat.type("abc", forwarding: [forwarded], in: anna)
         interaction.sendAppFile(sticker, false, nil, false, nil, nil, .init(date: Date(timeIntervalSinceNow: 3600)))
@@ -1468,5 +1591,21 @@ extension ChatHistoryMediaModeTests {
         XCTAssertEqual(chat.sent.filter(\.muted).map(\.text).sorted(), ["", message(5, in: anna).text, "abc"])
         XCTAssertEqual(chat.sent.filter { $0.attributes.contains { $0 is EffectMessageAttribute } }.map(\.text), [""])
         XCTAssertEqual(chat.text, "")
+
+        let draft = try openAnna(30), sender = draft.chat.chatInteraction
+        draft.type("abc", replyingTo: replied, in: anna)
+        XCTAssertTrue(draft.reach { draft.replyPreview == replied })
+        draft.forward(forwarded)
+        XCTAssertTrue(draft.reach { sender.selectedForwardIds == [forwarded] })
+        sender.sendAppFile(sticker, false, nil, false, nil, nil, .init(date: Date(timeIntervalSinceNow: 3600)))
+        let scheduled = { draft.everyMessage(in: anna, Namespaces.Message.ScheduledLocal) }
+        XCTAssertTrue(draft.reach { !scheduled().isEmpty })
+        draft.settle()
+        XCTAssertEqual(scheduled().count, 1)
+        XCTAssertNil(scheduled().first?.replyAttribute)
+        XCTAssertTrue(draft.sent.isEmpty)
+        XCTAssertEqual(draft.text, "abc")
+        XCTAssertEqual(draft.forwards, [forwarded])
+        XCTAssertEqual(draft.replyDraft, replied)
     }
 }
