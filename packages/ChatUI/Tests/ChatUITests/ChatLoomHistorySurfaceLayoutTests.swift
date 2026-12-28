@@ -189,6 +189,63 @@ extension ChatHistoryMediaModeTests {
         XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset, accuracy: 0.01)
     }
 
+    func testScrollReversalKeepsVisibleRowsInStep() throws {
+        for run in 1 ... 3 {
+            let (window, host, _, _) = try history(width: 520, height: 500, count: 120, text: { String(repeating: "History message \($0) wraps. ", count: 1 + $0 % 9) })
+            defer { window.close() }
+            let view = host.surfaceView, scroll = try XCTUnwrap(host.list.scrollElement)
+            view.updateNow()
+            var moves = 0
+            for step in [CGFloat](repeating: -37, count: 60) + [CGFloat](repeating: 29, count: 35) + (0 ..< 40).map({ $0 % 2 == 0 ? CGFloat(-83) : 83 }) {
+                let before = Dictionary(view.renderedRows().map { ("\($0.key)", $0.rect) }, uniquingKeysWith: { a, _ in a })
+                view.scrollByUser(scroll, by: step)
+                view.updateNow()
+                let rows = view.renderedRows().sorted { $0.rect.minY < $1.rect.minY }
+                for row in rows {
+                    guard let old = before["\(row.key)"] else { continue }
+                    XCTAssertEqual(row.rect.minY - old.minY, -step, accuracy: 0.51, "run=\(run) move=\(moves) row=\(row.key)")
+                    XCTAssertEqual(row.rect.height, old.height, accuracy: 0.51, "run=\(run) move=\(moves) row=\(row.key)")
+                }
+                XCTAssertLessThanOrEqual(rows.first?.rect.minY ?? .infinity, 0.5, "run=\(run) move=\(moves)")
+                XCTAssertGreaterThanOrEqual(rows.last?.rect.maxY ?? 0, 499.5, "run=\(run) move=\(moves)")
+                for (a, b) in zip(rows, rows.dropFirst()) { XCTAssertEqual(b.rect.minY, a.rect.maxY, accuracy: 1, "run=\(run) move=\(moves) row=\(b.key)") }
+                moves += 1
+            }
+            print("SUM reversal run=\(run) moves=\(moves) offset=\(scroll.scrollOffset.y) of \(scroll.maxScrollOffset)")
+        }
+    }
+
+    func testWidthResizeKeepsReadingPositionAndCoverage() throws {
+        for run in 1 ... 3 {
+            let (window, host, _, _) = try history(width: 520, height: 500, count: 120, text: { String(repeating: "History message \($0) wraps. ", count: 1 + $0 % 9) })
+            defer { window.close() }
+            let view = host.surfaceView, scroll = try XCTUnwrap(host.list.scrollElement)
+            view.updateNow()
+            view.scrollByUser(scroll, by: -1500)
+            view.updateNow()
+            let widths = Array(stride(from: 510, through: 340, by: -10)) + Array(stride(from: 350, through: 520, by: 10))
+            var worst: CGFloat = 0
+            for width in widths {
+                let before = view.renderedRows().sorted { $0.rect.minY < $1.rect.minY }
+                view.setFrameSize(NSSize(width: CGFloat(width), height: 500))
+                view.updateNow()
+                let deadline = Date(timeIntervalSinceNow: 1)
+                repeat { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.005)) } while host.hasPendingDrawnResizeRefresh && Date() < deadline
+                view.updateNow()
+                XCTAssertFalse(host.hasPendingDrawnResizeRefresh, "run=\(run) width=\(width)")
+                let rows = view.renderedRows().sorted { $0.rect.minY < $1.rect.minY }
+                let shifts = rows.compactMap { row in before.first { $0.key == row.key }.map { min(abs(row.rect.minY - $0.rect.minY), abs(row.rect.maxY - $0.rect.maxY)) } }
+                let shift = shifts.min() ?? .infinity
+                worst = max(worst, shift)
+                XCTAssertLessThanOrEqual(shift, 1, "run=\(run) width=\(width)")
+                XCTAssertLessThanOrEqual(rows.first?.rect.minY ?? .infinity, 0.5, "run=\(run) width=\(width)")
+                XCTAssertGreaterThanOrEqual(rows.last?.rect.maxY ?? 0, 499.5, "run=\(run) width=\(width)")
+                for (a, b) in zip(rows, rows.dropFirst()) { XCTAssertEqual(b.rect.minY, a.rect.maxY, accuracy: 1, "run=\(run) width=\(width) row=\(b.key)") }
+            }
+            print("SUM resize run=\(run) widths=\(widths.count) worst=\(worst)")
+        }
+    }
+
     func testServiceItemResizeStaysInSyncWithoutStalling() throws {
         applyMacEnglishStrings()
         let context = try sharedCardAccount()
