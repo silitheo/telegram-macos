@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   framework:
-    if: github.event.created && github.repository == 'silitheo/telegram-macos'
+    if: github.event.before == '39d51d754d369ad55eb3d61466336a37871df96c' && github.repository == 'silitheo/telegram-macos'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
