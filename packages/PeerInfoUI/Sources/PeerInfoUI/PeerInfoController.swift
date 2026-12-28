@@ -1216,7 +1216,10 @@ public final class PeerInfoSession<Context: AccountContextProtocol>: LoomPageBac
             let threadPeer: Signal<EnginePeer?, NoError>
             if let threadId {
                 threadData = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.ThreadData(id: peerId, threadId: threadId))
-                threadPeer = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: PeerId(threadId)))
+                // Only a monoforum topic is a person's: a forum topic's id is a message id.
+                threadPeer = (arguments.peer as? TelegramChannel)?.isMonoForum == true
+                    ? context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: PeerId(threadId)))
+                    : .single(nil)
             } else {
                 threadData = .single(nil)
                 threadPeer = .single(nil)
