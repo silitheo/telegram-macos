@@ -131,6 +131,7 @@ public enum OfflineAccountSeed {
             })
         }
 
+        if ProcessInfo.processInfo.environment["TG_OFFLINE_SEED_PROFILE"] == "1" { populateProfileCases(transaction: transaction, timestamp: Int32(Date().timeIntervalSince1970)) }
         let now = Int32(Date().timeIntervalSince1970)
         var messages: [StoreMessage] = []
         func add(_ text: String, media: [Media], tags: MessageTags, incoming: Bool, entities: [MessageTextEntity] = []) {
@@ -196,6 +197,32 @@ public enum OfflineAccountSeed {
             populateStoryChats(transaction: transaction, timestamp: now)
         }
         if let chats = ProcessInfo.processInfo.environment["TG_OFFLINE_SEED_CHATS"].flatMap(Int.init) { populateLongList(chats, transaction: transaction, timestamp: now - 3600) }
+    }
+
+    private static func populateProfileCases(transaction: Transaction, timestamp: Int32) {
+        let premiumOnly = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(7_770_003))
+        let number: Int64 = 777_000
+        let person = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(number))
+        let nora = user(premiumOnly, "Nora", "Stone")
+        let closed = TelegramUser(id: nora.id, accessHash: nora.accessHash, firstName: nora.firstName, lastName: nora.lastName, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [.requirePremium], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        transaction.updatePeersInternal([closed, user(person, "Telegram", "")], update: { _, updated in updated })
+        transaction.updatePeerCachedData(peerIds: [premiumOnly]) { _, _ in CachedUserData().withUpdatedFlags([.premiumRequired]) }
+        let forum = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(7_770_300))
+        channel(forum, title: "Lab Forum", group: true, transaction: transaction, timestamp: timestamp)
+        let data = MessageHistoryThreadData(
+            creationDate: timestamp - 600, isOwnedByMe: true, author: selfId, info: .init(title: "Releases", icon: nil, iconColor: 0x6FB9F0),
+            incomingUnreadCount: 0, isMarkedUnread: false, maxIncomingReadId: 0, maxKnownMessageId: 0, maxOutgoingReadId: 0,
+            isClosed: false, isHidden: false, notificationSettings: .defaultSettings, isMessageFeeRemoved: false
+        )
+        if let entry = CodableEntry(data) {
+            transaction.setMessageHistoryThreadInfo(peerId: forum, threadId: number, info: StoredMessageHistoryThreadInfo(
+                data: entry, summary: .init(totalUnreadCount: 0, isMarkedUnread: false, mutedUntil: nil, maxOutgoingReadId: 0)))
+        }
+        _ = transaction.addMessages([StoreMessage(id: MessageId(peerId: forum, namespace: Namespaces.Message.Cloud, id: Int32(number) + 1), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: number, timestamp: timestamp - 300, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: selfId, text: "Release notes go here", attributes: [], media: [])], location: .UpperHistoryBlock)
+        for id in [premiumOnly, forum] {
+            transaction.updatePeerChatListInclusion(id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: 1, minTimestamp: nil))
+        }
+        _ = transaction.addMessages([StoreMessage(id: MessageId(peerId: premiumOnly, namespace: Namespaces.Message.Cloud, id: 1), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp - 200, flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: premiumOnly, text: "Hello", attributes: [], media: [])], location: .UpperHistoryBlock)
     }
 
     private static func populateLongList(_ count: Int, transaction: Transaction, timestamp: Int32) {
