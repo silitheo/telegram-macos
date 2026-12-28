@@ -14,7 +14,7 @@ final class SettingsRootActionTests: XCTestCase {
         SettingsRootSource(
             user: user,
             story: nil,
-            peer: user,
+            peer: user.map(EnginePeer.user),
             isPremium: isPremium,
             twoStep: twoStep,
             passwordSetupRequested: passwordSetupRequested,
