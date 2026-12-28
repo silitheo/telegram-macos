@@ -602,6 +602,7 @@ public class PeerListSession<Context: AccountContextProtocol> {
 
     private var previousLocation: ChatLocation?
     private var previousAIChat: Int32?
+    private var isOnScreen = false
 
     public func listContains(_ id: UIChatListEntryId) -> Bool { false }
     public func listChangeSelection(_ id: UIChatListEntryId?) {}
@@ -614,7 +615,7 @@ public class PeerListSession<Context: AccountContextProtocol> {
             previousAIChat = aiChat
             listChangeSelection(location.map { selection($0, aiChat: aiChat) })
         }
-        if location == nil { installKeyboardSelectionHandlers() }
+        if location == nil, isOnScreen { installKeyboardSelectionHandlers() }
         updateHighlight(globalForumId ?? (location?.threadId != nil ? location?.peerId : nil))
     }
 
@@ -916,6 +917,7 @@ public class PeerListSession<Context: AccountContextProtocol> {
             return .rejected
         }
 
+        isOnScreen = true
         installKeyboardSelectionHandlers()
         contactsList?.viewDidAppear(animated)
     }
@@ -951,6 +953,7 @@ public class PeerListSession<Context: AccountContextProtocol> {
     }
 
     public func viewWillDisappear(_ animated: Bool) {
+        isOnScreen = false
         context.window.removeAllHandlers(for: self)
         if mode.isForumLike { context.globalForumId.set(nil) }
         contactsList?.set("visible", .bool(false))
