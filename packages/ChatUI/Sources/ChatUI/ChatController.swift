@@ -479,7 +479,7 @@ public final class ChatController<Context: AccountContextProtocol>: LoomPageSess
         followPeerStatus()
 
         if #available(macOS 10.15, *), let walletContext = ChatHistoryUIHooks.walletHooks.walletContext(context) {
-            follow(\.history.walletFiatRate, awaited: false, walletContext.chatFiatRateState |> map { $0.map { WalletFiatRateProjection(unitsPerGram: $0.unitsPerGram, currencySymbol: $0.currencySymbol) } })
+            follow(\.history.walletFiatRate, awaited: false, walletContext.chatFiatRateState)
         }
 
         if #available(macOS 10.15, *) { followVoiceTranscription() }

@@ -1,16 +1,7 @@
+import ChatHistoryModel
 import SwiftSignalKit
 import TelegramCore
 import Postbox
-
-public struct ChatWalletFiatRate: Equatable {
-    public let unitsPerGram: Double
-    public let currencySymbol: String
-
-    public init(unitsPerGram: Double, currencySymbol: String) {
-        self.unitsPerGram = unitsPerGram
-        self.currencySymbol = currencySymbol
-    }
-}
 
 public struct ChatWalletTransferSnapshot {
     public enum TransactionStatus {
@@ -67,8 +58,8 @@ public struct ChatWalletTransferSnapshot {
 
 @available(macOS 10.15, *)
 public protocol ChatWalletContext: AnyObject {
-    var chatFiatRate: ChatWalletFiatRate? { get }
-    var chatFiatRateState: Signal<ChatWalletFiatRate?, NoError> { get }
+    var chatFiatRate: WalletFiatRateProjection? { get }
+    var chatFiatRateState: Signal<WalletFiatRateProjection?, NoError> { get }
     var chatTransferSnapshot: ChatWalletTransferSnapshot { get }
     var chatTransferState: Signal<ChatWalletTransferSnapshot, NoError> { get }
     func openChatTonConnectRequest(sessionId: Int64, messageId: MessageId)

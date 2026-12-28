@@ -254,5 +254,4 @@ final class MainShellSession: AppShell<AccountContext> {
 
 extension AccountContextBindings {
     var mainViewController: MainShellSession? { MainShellSession.binding(mainController()) }
-    var entertainmentViewController: LoomScreenHost { entertainment() as! LoomScreenHost }
 }

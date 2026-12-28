@@ -111,8 +111,8 @@ private func chatWalletTransferSnapshot(_ state: WalletContext.State) -> ChatWal
 }
 
 @available(macOS 10.15, *)
-private func chatWalletFiatRate(_ state: WalletContext.State) -> ChatWalletFiatRate? {
-    state.fiat.selectedRate.map { ChatWalletFiatRate(unitsPerGram: $0.unitsPerGram, currencySymbol: state.fiat.selectedCurrency.symbol) }
+private func chatWalletFiatRate(_ state: WalletContext.State) -> WalletFiatRateProjection? {
+    state.fiat.selectedRate.map { WalletFiatRateProjection(unitsPerGram: $0.unitsPerGram, currencySymbol: state.fiat.selectedCurrency.symbol) }
 }
 
 @available(macOS 10.15, *)
@@ -121,11 +121,11 @@ extension WalletContext: @retroactive ChatWalletContext {
         self.openTonConnectRequest(sessionId: sessionId, messageId: messageId)
     }
 
-    public var chatFiatRate: ChatWalletFiatRate? {
+    public var chatFiatRate: WalletFiatRateProjection? {
         chatWalletFiatRate(stateValue)
     }
 
-    public var chatFiatRateState: Signal<ChatWalletFiatRate?, NoError> {
+    public var chatFiatRateState: Signal<WalletFiatRateProjection?, NoError> {
         state |> map(chatWalletFiatRate) |> distinctUntilChanged
     }
 
