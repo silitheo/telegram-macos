@@ -463,6 +463,26 @@ final class AccountPagesTests: AccountPageTestCase {
         }
     }
 
+    func testEscapeOnAnotherTabAfterAChatClosesKeepsTheFolderOfTheHiddenChatList() throws {
+        let context = try context, window = Self.start.window, shell = try XCTUnwrap(MainShellCore<StartContext>.owner(of: context.bindings.mainController())), list = shell.chatList
+        defer { shell.showChatList(); list.updateFilter { $0.withUpdatedFilter(nil) } }
+        func escape() {
+            window.sendEvent(DesktopInputEvent(typeMask: PlatformEventKind.keyDown.mask, kind: .keyDown, hostWindow: window, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", keyPress: 53, location: .zero))
+        }
+        context.bindings.rootNavigation().close(animated: false)
+        finish(context.engine.peers.updateChatListFiltersInteractively { _ in [.allChats, Self.lab] })
+        XCTAssertTrue(Self.wait { list.filterValue.tabs.contains(Self.lab) })
+        list.openChat(1)
+        XCTAssertTrue(Self.wait { list.filterValue.filter == Self.lab })
+        XCTAssertTrue(Self.start.open("chat.screen", state: ["peerId": .string(text(Self.alice))]))
+        XCTAssertTrue(Self.wait { context.globalLocationId?.peerId == Self.alice })
+        shell.tabController.select(index: shell.settingsIndex)
+        escape()
+        XCTAssertTrue(Self.wait { context.globalLocationId == nil })
+        escape()
+        XCTAssertFalse(Self.wait(1) { list.filterValue.filter != Self.lab }, "Escape on Settings changed the folder of the chat list that is not on screen")
+    }
+
     func testAChatRemovedWhileAWindowOfOneColumnShowsAChatOffersUndoInIt() throws {
         let context = try context, window = Self.start.window, removals = PendingChatRemovals.get(context), provider = LoomToast.presentProvider
         var notices: [ToastRequest] = [], closed = 0, hidden: Set<PeerId> = []
