@@ -1,6 +1,7 @@
 #if DEBUG || SAMPLE_ACCOUNT
 import Foundation
 import InAppSettings
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramContext
@@ -54,8 +55,51 @@ public enum OfflineAccountSeed {
         disposable.set((proxy |> map { _ in } |> then(.complete() |> delay(1.5, queue: .mainQueue())) |> then(seed) |> then(populate) |> then(switchAccount)).start(completed: {
             NSLog("OfflineAccountSeed: switched to the offline account")
             stress?.start(accounts)
+            watchKeyboard(account.postbox)
             if ProcessInfo.processInfo.environment["TG_OFFLINE_SEED_ONLINE"] == "1" { disposable.set(stayOnline(accounts).start()) }
         }))
+    }
+
+    private static let botId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(7_770_004))
+
+    private static func keyboardMessage(_ id: Int32, _ text: String, _ titles: [String], _ timestamp: Int32) -> StoreMessage {
+        let buttons = titles.map { ReplyMarkupButton(title: $0, titleWhenForwarded: nil, action: .text, style: nil) }
+        let markup = ReplyMarkupMessageAttribute(rows: [ReplyMarkupRow(buttons: buttons)], flags: [], placeholder: nil)
+        return StoreMessage(id: MessageId(peerId: botId, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [.Incoming, .TopIndexable], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: botId, text: text, attributes: [markup], media: [])
+    }
+
+    private static func watchKeyboard(_ postbox: Postbox) {
+        Queue.mainQueue().after(1.0) {
+            if FileManager.default.fileExists(atPath: "/tmp/second-keyboard") {
+                let _ = postbox.transaction { transaction -> Void in
+                    let _ = transaction.addMessages([keyboardMessage(2, "Second menu", ["Gamma", "Delta"], Int32(Date().timeIntervalSince1970))], location: .UpperHistoryBlock)
+                }.start()
+            } else {
+                watchKeyboard(postbox)
+            }
+        }
+    }
+
+    private static func populateComposer(transaction: Transaction, timestamp: Int32) {
+        let bot = TelegramUser(id: botId, accessHash: .personal(botId.toInt64()), firstName: "Helper", lastName: "Bot", username: "helper_bot", phone: nil, photo: [], botInfo: BotUserInfo(flags: [], inlinePlaceholder: nil), restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        transaction.updatePeersInternal([bot], update: { _, updated in updated })
+        let commands = [("start", "Start the bot"), ("help", "Show help"), ("settings", "Open settings")].map { BotCommand(text: $0.0, description: $0.1, isEphemeral: false) }
+        transaction.updatePeerCachedData(peerIds: [botId]) { _, _ in
+            CachedUserData().withUpdatedBotInfo(BotInfo(description: "Sample bot", photo: nil, video: nil, commands: commands, menuButton: .commands, privacyPolicyUrl: nil, appSettings: nil, verifierSettings: nil))
+        }
+        transaction.updatePeerChatListInclusion(botId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
+        let _ = transaction.addMessages([keyboardMessage(1, "First menu", ["Alpha", "Beta"], timestamp)], location: .UpperHistoryBlock)
+        transaction.closeHistoryRange(peerId: botId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
+        for code in Set(["en", "en-US", "Unknown", Platform.current.input.keyboardLocale]) {
+            let info = EmojiKeywordCollectionInfo(languageCode: code, inputLanguageCode: code, version: 1, timestamp: timestamp)
+            let items = [("smile", "😄"), ("heart_eyes", "😍"), ("thumbs_up", "👍"), ("100", "💯")].enumerated().map { index, pair in
+                EmojiKeywordItem(index: ItemCollectionItemIndex(index: Int32(index), id: Int64(index)), collectionId: info.id.id, keyword: pair.0, emoticons: [pair.1], indexKeys: stringIndexTokens(pair.0, transliteration: .none).map { $0.toMemoryBuffer() })
+            }
+            var infos = transaction.getItemCollectionsInfos(namespace: info.id.namespace).map { ($0.0, $0.1) }
+            infos.append((info.id, info))
+            transaction.replaceItemCollectionInfos(namespace: info.id.namespace, itemCollectionInfos: infos)
+            transaction.replaceItemCollectionItems(collectionId: info.id, items: items)
+        }
     }
 
     private static func stayOnline(_ accounts: OpenAccounts) -> Signal<Void, NoError> {
@@ -189,6 +233,7 @@ public enum OfflineAccountSeed {
         }
         populateGroup(transaction: transaction, timestamp: now)
         populateChannel(transaction: transaction, timestamp: now)
+        populateComposer(transaction: transaction, timestamp: now)
         if ProcessInfo.processInfo.environment["TG_OFFLINE_SEED_MESSAGES"] == "1" {
             populateMessageGroup(transaction: transaction, timestamp: now)
         }
