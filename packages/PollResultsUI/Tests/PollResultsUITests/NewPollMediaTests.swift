@@ -1,6 +1,5 @@
 import XCTest
 import LoomCore
-import Postbox
 import TelegramCore
 @testable import PollResultsUI
 
@@ -15,6 +14,19 @@ final class NewPollMediaTests: XCTestCase {
         XCTAssertEqual(loaded, .location(map, hasThumbnail: true))
         XCTAssertTrue(loaded.media.isEqual(to: map))
         XCTAssertFalse(NewPollMedia.cloud(map).hasThumbnail)
+    }
+
+    func testARefusedChecklistEditComesBackWithWhatWasTyped() {
+        let server: LoomRecord = ["title": "Trip", "tasks": .list([["text": "Pack", "taskId": 1], ["text": "Added by a friend", "taskId": 3]])]
+        let typed: LoomRecord = ["title": "Trip to Rome", "tasks": .list([["text": "Pack", "taskId": 1], ["text": "Tickets"]])]
+        func texts(_ record: LoomRecord) -> [String] {
+            (record["tasks"]?.asList ?? []).compactMap { guard case let .record(task) = $0 else { return nil }; return task["text"]?.asString }
+        }
+        let edit = ChecklistScreen.restored(server, kept: typed, opened: [1, 2], appends: false)
+        XCTAssertEqual(edit["title"]?.asString, "Trip to Rome")
+        XCTAssertEqual(texts(edit), ["Pack", "Tickets", "Added by a friend"])
+        let appended = ChecklistScreen.restored(server, kept: ["title": "Trip", "tasks": .list([["text": "Tickets"]])], opened: [1], appends: true)
+        XCTAssertEqual(texts(appended), ["Pack", "Added by a friend", "Tickets"])
     }
 
     func testNewTasksOfAChecklistGetIdsThatNobodyUses() {

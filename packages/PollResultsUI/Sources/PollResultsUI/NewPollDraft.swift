@@ -1,14 +1,13 @@
 import Foundation
 import InputView
 import LoomCore
-import Postbox
 import TelegramCore
 
 func pollTextInputForSending(_ state: ChatTextInputState, isPremium: Bool) -> ChatTextInputState {
     if isPremium { return state }
     let attributes = state.attributes.filter { attribute in
         if case let .animated(_, _, fileId, file, _) = attribute {
-            guard let file = file, file.fileId == MediaId(namespace: Namespaces.Media.CloudFile, id: fileId), file.isCustomEmoji else {
+            guard let file = file, file.fileId == EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: fileId), file.isCustomEmoji else {
                 return false
             }
         }
@@ -18,16 +17,14 @@ func pollTextInputForSending(_ state: ChatTextInputState, isPremium: Bool) -> Ch
 }
 
 extension NewPollState {
-    init(draft: Value, media: [String: NewPollMedia], input: (String, Value?) -> ChatTextInputState) {
-        let fields: LoomRecord
-        if case let .record(record) = draft { fields = record } else { fields = [:] }
-        func text(_ name: String) -> Updated_ChatTextInputState { input(fields[name]?.asString ?? "", fields[name + "Entities"]).textInputState() }
+    init(draft fields: LoomRecord, media: [String: NewPollMedia]) {
+        func text(_ name: String) -> Updated_ChatTextInputState { ChatTextRecords.state(fields[name]?.asString ?? "", fields[name + "Entities"]).textInputState() }
         func flag(_ name: String) -> Bool { fields[name]?.isTruthy ?? false }
         let mode = NewPollMode(editorMode: fields["mode"]?.asString, anonymous: fields["isAnonymous"]?.isTruthy ?? true)
         let options = (fields["options"]?.asList ?? []).compactMap { item -> NewPollOption? in
             guard case let .record(option) = item else { return nil }
             let id = option["id"]?.asString ?? ""
-            return NewPollOption(identifier: id, textState: input(option["text"]?.asString ?? "", option["entities"]).textInputState(), selected: option["selected"]?.isTruthy ?? false, media: media[id])
+            return NewPollOption(identifier: id, textState: ChatTextRecords.state(option["text"]?.asString ?? "", option["entities"]).textInputState(), selected: option["selected"]?.isTruthy ?? false, media: media[id])
         }
         self.init(
             options: options,
