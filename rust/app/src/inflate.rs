@@ -190,6 +190,9 @@ pub fn decompress(options: u64, input: &[u8]) -> LoomBridgeAnswer {
 }
 
 #[cfg(test)]
+mod cases;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
