@@ -328,7 +328,7 @@ private func normalizedBlock(_ block: RichTextOutgoingBlock, media: [String: Eng
     }
 }
 
-private func trimmedTrailingEmpty(_ blocks: [RichTextOutgoingBlock]) -> [RichTextOutgoingBlock] {
+func trimmedTrailingEmpty(_ blocks: [RichTextOutgoingBlock]) -> [RichTextOutgoingBlock] {
     var out = blocks
     while case let .paragraph(p)? = out.last,
           p.list == nil, p.style == .body, p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -528,58 +528,20 @@ private func cellRichText(_ cell: Cell) -> RichText {
 }
 
 public func secretChatRichTextFallback(from blocks: [RichTextOutgoingBlock], keepsButtons: Bool = false) -> (text: String, entities: [MessageTextEntity])? {
-    func textRuns(_ runs: [TextRun], isHidden: Bool = false) -> [TextRun] {
-        runs.flatMap { run -> [TextRun] in
-            var updated = run
-            updated.attributes.spoiler = run.attributes.spoiler || isHidden
-            if let button = run.attributes.button { return keepsButtons ? textRuns(button.label, isHidden: updated.attributes.spoiler) : [] }
-            if let formula = run.attributes.formula { (updated.text, updated.attributes.formula) = (formula, nil) }
-            return [updated]
+    func core(_ block: RichTextOutgoingBlock) -> Block? {
+        switch block {
+        case let .media(_, _, caption, _), let .mediaGroup(_, _, caption, _): return caption.isEmpty ? nil : .paragraph(ParagraphBlock(id: .generate(), runs: caption))
+        case let .blockQuote(children, collapsed): return .blockQuote(BlockQuote(id: .generate(), children: children.compactMap(core), collapsed: collapsed))
+        default: return block.coreBlock
         }
     }
-    func paragraph(_ runs: [TextRun]) -> [RichTextOutgoingBlock] {
-        let runs = textRuns(runs)
-        return runs.isEmpty && !keepsButtons ? [] : [.paragraph(ParagraphBlock(id: .generate(), runs: runs))]
-    }
-    func flatten(_ blocks: [RichTextOutgoingBlock], inQuote: Bool = false) -> [RichTextOutgoingBlock] {
-        blocks.flatMap { block -> [RichTextOutgoingBlock] in
-            switch block {
-            case let .paragraph(value): return paragraph(value.runs)
-            case let .code(value):
-                let runs = textRuns(value.runs)
-                return runs.isEmpty ? [] : [.code(CodeBlock(id: value.id, language: value.language, runs: runs))]
-            case let .pullQuote(value):
-                let body = paragraph(value.runs), author = value.author.isEmpty ? [] : paragraph(value.author)
-                return (inQuote || body.isEmpty) ? body + author : [.blockQuote(children: body, collapsed: false)] + author
-            case let .blockQuote(children, collapsed):
-                let body = flatten(children, inQuote: true)
-                return (inQuote || body.isEmpty) ? body : [.blockQuote(children: body, collapsed: collapsed)]
-            case let .table(value):
-                return value.rows.flatMap { row in
-                    let cells = row.cells.map { cell in
-                        flatten(outgoingBlocks(fromSelection: cell.blocks), inQuote: true).map { inner -> [TextRun] in
-                            switch inner {
-                            case let .paragraph(value):
-                                return value.runs
-                            case let .code(value):
-                                return value.runs
-                            default:
-                                return []
-                            }
-                        }.joined(separator: [TextRun(text: " ")])
-                    }
-                    return paragraph(Array(cells.joined(separator: [TextRun(text: "\t")])))
-                }
-            case let .media(_, _, caption, _), let .mediaGroup(_, _, caption, _): return caption.isEmpty ? [] : paragraph(caption)
-            case let .buttonRow(row): return keepsButtons ? paragraph(Array(row.buttons.map(\.label).joined(separator: [TextRun(text: " ")]))) : []
-            }
-        }
-    }
-    let result = buildEntityMessage(from: trimmedTrailingEmpty(flatten(blocks)))
+    guard let input = try? JSONEncoder().encode(blocks.compactMap(core)), let output = telegram_draft_blocks(keepsButtons ? 3 : 2, [UInt8](input), input.count).bytes,
+          let flat = try? JSONDecoder().decode([Block].self, from: Data(output)) else { return nil }
+    let result = buildEntityMessage(from: trimmedTrailingEmpty(outgoingBlocks(fromSelection: flat)))
     return result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : result
 }
 
-private func buildEntityMessage(from blocks: [RichTextOutgoingBlock]) -> (text: String, entities: [MessageTextEntity]) {
+func buildEntityMessage(from blocks: [RichTextOutgoingBlock]) -> (text: String, entities: [MessageTextEntity]) {
     let text = NSMutableString(string: "")
     var attributes: [ChatTextInputAttribute] = []
     var isFirst = true
