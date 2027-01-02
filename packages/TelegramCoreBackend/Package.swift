@@ -59,7 +59,6 @@ let package = Package(
                 .product(name: "LoomTelegramAPI", package: "LoomTelegramAPI"),
                 .product(name: "PeerDisplayName", package: "TelegramUtils"),
                 .product(name: "PlatformServices", package: "PlatformServices"),
-                .product(name: "SharedCore", package: "SharedCore"),
             ]
         ),
     ]
@@ -100,8 +99,6 @@ if portableOnly {
             "TelegramEngineBackend", .product(name: "AccountTestSupport", package: "TelegramContext"),
             .product(name: "HiddenChats", package: "HiddenChats"),
         ] + securityKeys + portableDependencies),
-        .testTarget(name: "TelegramScreenBackendTests", dependencies: ["TelegramEngineBackend", "TelegramScreenBackend"] + screenDependencies
-            + ["Postbox", "TelegramCore"].map { .product(name: $0, package: "TelegramEngine") }
-            + ["InAppSettings", "Strings", "ThemeSettings"].map { .product(name: $0, package: $0) }),
+        .testTarget(name: "TelegramScreenBackendTests", dependencies: ["TelegramEngineBackend", "TelegramScreenBackend"] + screenDependencies),
     ]
 }

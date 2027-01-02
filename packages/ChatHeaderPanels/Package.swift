@@ -20,7 +20,6 @@ let portableOnly = true
 let package: Package
 if !portableOnly || Context.environment["TELEGRAM_ENGINE"]?.isEmpty == false {
 let deps: [(String, String)] = [
-    ("SharedCore", "../SharedCore"),
     ("ChatCore", "../ChatCore"),
     ("ChatHistoryModel", "../ChatHistoryModel"),
     ("ChatModeTypes", "../ChatModeTypes"),
@@ -66,7 +65,6 @@ package = Package(
             dependencies: [
                 "ChatHeaderPanels",
                 .product(name: "ChatCore", package: "ChatCore"),
-                .product(name: "SharedCore", package: "SharedCore"),
             ]
         ),
     ]
